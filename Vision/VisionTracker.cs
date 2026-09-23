@@ -15,6 +15,8 @@ namespace CrusaderDEFogOfWar.Vision
         public static bool Active => Grid != null;
 
         private static float _nextUpdate;
+        private static float _nextSummary;
+        private const float SummaryIntervalSeconds = 30f;
         private static bool _loggedError;
         private static readonly List<(int x, int y, int radius)> _observers = new List<(int, int, int)>(512);
 
@@ -27,6 +29,7 @@ namespace CrusaderDEFogOfWar.Vision
                 LocalPlayerId = GamePlayerManagerAPI.Instance.GetLocalPlayerId();
                 Grid = size > 0 ? new VisionGrid(size) : null;
                 _nextUpdate = 0f;
+                _nextSummary = 0f;
                 _loggedError = false;
                 Plugin.Logger.LogInfo($"[Vision] Session start ({reason}): map {size}x{size}, local player {LocalPlayerId}. " +
                                       "Explored area starts empty (it is not stored in saves yet).");
@@ -54,8 +57,12 @@ namespace CrusaderDEFogOfWar.Vision
             {
                 CollectObservers();
                 Grid.Recompute(_observers);
-                if (FogSettings.DebugLogging.Value)
-                    Plugin.Logger.LogInfo($"[Vision] {_observers.Count} observers, visible {Grid.VisibleCount}, explored {Grid.ExploredCount} of {Grid.Size * Grid.Size} tiles.");
+                // Summary every 30 s so a normal session shows tracking is alive; every update only in debug.
+                if (FogSettings.DebugLogging.Value || now >= _nextSummary)
+                {
+                    _nextSummary = now + SummaryIntervalSeconds;
+                    Plugin.Logger.LogInfo($"[Vision] {_observers.Count} of your units see {Grid.VisibleCount} tiles; explored {Grid.ExploredCount} of {Grid.Size * Grid.Size}.");
+                }
             }
             catch (Exception ex)
             {
