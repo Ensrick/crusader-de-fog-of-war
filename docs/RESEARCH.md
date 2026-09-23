@@ -19,7 +19,7 @@ git-ignored) is used only where SE cannot reach. Nothing was launched.
 | Own units/buildings, positions, owner, allies, local player, map size, tick | **SE-only** | `GameUnitManagerAPI.QueryUnits`, `GameBuildingManagerAPI`, `GamePlayerManagerAPI`, `GameTileManagerView.CurrentMapSize`, `GameTimeManagerAPI.OnTick` |
 | Ranged firing range per type | **SE-only** (calibration) | No range table exists in SE. Measure it with `ProjectileR3EventHooks.OnProjectileSpawn` |
 | Tile -> Unity world position | **SE-only** | `SHCDESE.CoordinateConverter.ConvertLocalTileToCameraWorld` (includes terrain height) |
-| Black unexplored / grey explored tiles | **overlay** (approximate) or **needs game hook** (exact) | Row-sorted overlay meshes (section 3). The exact version is a one-line colour multiply inside the `gameTile.setTileColour` detour that SE already owns internally |
+| Black unexplored / grey explored tiles | **overlay** (approximate) or **needs game hook** (exact) | Row-sorted overlay meshes (section 2). The exact version is a one-line colour multiply inside the `gameTile.setTileColour` detour that SE already owns internally |
 | Hide live enemy units outside vision | **SE-only** | Toggle `Chimp.gameObject` inside the `UnitR3EventHooks.OnUnitUnityVisualInterpolate` handler (fires every frame for every rendered unit) |
 | Block clicking/targeting hidden enemies | **SE-only** | `GameUnitManagerAPI.SetSelectable(id, false)` filters them out of native troop selection and under-cursor lists |
 | Last-seen unit ghosts | **overlay** | Our own SpriteRenderers copying the unit's sprite when vision is lost |
