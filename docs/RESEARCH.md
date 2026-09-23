@@ -1,211 +1,214 @@
-# Fog of war - research spike (2026-09-23)
+# Fog of war - research spike (2026-09-23, rev 2: SE-first)
 
-Read-only spike against Stronghold Crusader: Definitive Edition (Assembly-CSharp decompiled with
-ilspycmd 9.1 into `_decompiled/acs/`, git-ignored) and SHCDE-SE 2.8.0 source
-(`shcde-script-extender@5b4d48e`). Citations: `<file>:<line>` in the decompile (paths relative to
-`_decompiled/acs/`) or in `shcde-script-extender/src/SHCDESE.BepInEx/`. **[unverified]** = inferred,
-needs a runtime probe. Nothing was launched.
+Read-only spike. Sources: SHCDE-SE 2.8.0 source (`shcde-script-extender@5b4d48e`, paths relative to
+`src/SHCDESE.BepInEx/`) first. The game's Assembly-CSharp (ilspycmd 9.1 into `_decompiled/acs/`,
+git-ignored) is used only where SE cannot reach. Nothing was launched.
+
+**Tags:**
+- **[SE-only]**: public SE 2.8.0 API or events alone.
+- **[overlay]**: a Unity object owned by our plugin, drawn over the map, with no detour on any game
+  method. It may *read* public game objects, as SE's own helpers do.
+- **[needs game hook]**: a detour on an Assembly-CSharp method. Each one is listed in section 5 as a
+  candidate SE API request for Rawra.
+- **[unverified]**: inferred and needs a runtime probe.
 
 ## TL;DR
 
-The Unity side is a **pure renderer** fed a one-way render list from the native lockstep sim, and
-every terrain/building tile passes through one private method (`gameTile.setTileColour`) that SE
-already detours for its debug heat maps. Tile darkening, unit hiding, and remembered snapshots can
-all be done on the Unity side, with no writes to native memory. That keeps the change
-multiplayer-safe by construction. The hard parts are the minimap pixel mapping, ranged-range data
-(it is not in managed code or SE), and plugging the information leaks outside the map view.
-
-## 1. Rendering
-
-### Pipeline
-- Sim runs on its own thread: `Director.runSimTickTest` -> `EngineInterface.run` ->
-  native `DLL_RunTick(short* data, byte* radarMap, ..., scrBoundsLeft/Right/Top/Bottom)`
-  (`Director.cs:389-447`, `EngineInterface.cs:3837,6761-6783`). Native fills a `MemoryBuffers.MemBuffer`
-  (`short[] memory`, `byte[] radarMap`, `PlayState gameState`).
-- Main thread: `Director.Update` (`Director.cs:471-529`) pulls up to 3 buffers per frame and calls
-  `GameMap.processTestMap(short[] sourceMap, int numElements, PlayState, byte[] radarMap)`
-  (`GameMap.cs:891`), then `GameMap.ApplyRadarMap()` and `TilemapManager.endTileRefresh()`.
-- `processTestMap` walks 21-short records (`GameMap.cs:57-99` column constants). Column 0 is the
-  record type: **0 = terrain/building tile**, 1 = Org (`addUpdateOrg`), 2 = Chimp (unit, with
-  continuation records 51/52/53), 3 = Fly (`addUpdateFly`), 4 = BuildingAnim, 5 = cursor sprite,
-  6..25 = misc (walls, pixies, whitecaps, UI events). Coords (cols 1,2) are native tile coords,
-  mapped with `mapGameTileToTilemapCoord` (`GameMap.cs:3773`). A `file==0` record deletes the object,
-  which points to a **diff/update stream** rather than a full redraw each tick. Native also receives
-  the screen render bounds (`cachedRenderBounds*`, `GameMap.cs:4270-4320`), so it probably streams only
-  objects near the camera. **[unverified: whether idle on-screen units are re-sent every tick]**
-
-### Terrain and buildings = Unity Tilemaps
-- `TilemapManager` (`TilemapManager.cs`) holds one `UnityEngine.Tilemaps.Tilemap` **per screen row**
-  (`rowTileMaps`, up to 801), all using one custom `TileBase` subclass `gameTile`
-  (`gameTile.cs`). Cell z=0 = tile sprite, z=1 = cliff "chevron" edge.
-- `gameTile.GetTileData` (`gameTile.cs:117`) reads the backing `GameMapTile` (`GameMapTile.cs`:
-  `tileImage`, `chevronImage`, `height`, `light`, `floatColour`, **`gameMapX/gameMapY` = native tile
-  coords**, `tilemapRef`) and calls private `setTileColour(GameMapTile, Vector3Int, int light)`
-  (`gameTile.cs:6`), which does `tile.tilemapRef.SetColor(location, <shade>)`.
-- **Buildings are tile sprites**, not separate objects: record type 0 sets
-  `SpriteMapping.setGenericBuildingTileGraphic(mapTile, file, image, light)` (`GameMap.cs:926-960`), so a
-  keep or tower is a tall sprite on its anchor tile. Animated parts (flags, smoke, workers in
-  buildings) are `BuildingAnim` sprites. Walls add `WallFillin`.
-- Re-render one tile: `TilemapManager.triggerTMTileRefresh(Vector2Int tilemapXY, row, column, heightDiff)`
-  (`TilemapManager.cs:306`) marks it dirty, and `endTileRefresh` refreshes dirty tiles in visible rows
-  only. Off-screen dirty tiles stay queued (`dirtyTiles`) until their row is shown. `triggerTMFullRefresh`
-  (`TilemapManager.cs:333`) calls `RefreshAllTiles` on every row tilemap (expensive).
-
-### Units and other sprites = pooled GameObjects
-- `GameMap.chimps/flies/orgs/buildingAnims/wallFillins/pixies` dictionaries (`GameMap.cs:31-41`) of
-  `GameSprite` subclasses (`GameSprite.cs`: `objectID`, `gameObject`, `sprRenderer`, `mapX/mapY` =
-  tilemap cell, `row/column`). For chimps, `objectID` == native unit id (SE relies on this:
-  `API/GameUnitManagerAPI.cs:1227-1245`).
-- A chimp's sub-sprites (weapon, siege flag, HP bar, oil, target marker) are **children** of
-  `chimp.gameObject` (`GameMap.cs:~2063-2232`, `transform.parent = chimp.gameObject.transform`), so
-  `chimp.gameObject.SetActive(false)` hides the whole unit. The pool calls `SetActive(true)` on reuse
-  (`ObjectPool.cs:~240`), so leftover hidden state cannot leak into recycled objects.
-- Row culling: `ObjectPool.filterRows` (`ObjectPool.cs:280`) toggles row containers on/off.
-
-### Minimap (radar)
-- The native sim draws it into `buffer.radarMap` (BGRA, `RADAR_TEXTURE_SIZE`^2). `ApplyRadarMap`
-  (`GameMap.cs:1609`) does `radarTexture.SetPixelData(lastRadarMap)` + `Apply()`. It is shown via Noesis
-  (`MainViewModel.cs:39635`). Size is 124 px (zoomed, follows the camera) up to `tilemapSize-4`
-  (whole map) (`GameMap.cs:507-584`). Clicks go to native (`GameActionCommand.RadarClicked = 1028`).
-  **The radar pixel -> tile mapping is native and undocumented [unverified]**.
-
-### Existing concepts
-- There is **no fog, shroud, or explored concept** in Assembly-CSharp (grep for fog/shroud/explored/
-  IsVisible found only UI hits). The nearest things: native assassin invisibility
-  (`GameUnit.r_IsInvisible`, `GameGlobalsManager.AssassinDetectionRange`, sim state: do NOT touch)
-  and SE's Unity-only `SetVisualHidden(unitId)` (`API/GameUnitManagerAPI.cs:1212-1245`, re-applied on
-  `OnUnitUnityVisualSpawn` at `:271-282`).
-- Precedent: SE already detours `gameTile.setTileColour` for three debug visualizers
-  (`ManagedHooks/GameTile_Hooks.cs`, `ImMenu/Visualizers/DebugGridVisualizer.cs:405`), keyed by
-  `tile.gameMapX/Y` -> `GameTileManagerAPI.GetTileId`. This is the same overlay mechanism fog needs.
-
-### Best hook points
-| Need | Hook | Notes |
+| SPEC feature | Tier | How |
 |---|---|---|
-| (a) darken tiles | MonoMod detour on `gameTile.setTileColour` (private): call trampoline, then `SetColor(loc, GetColor(loc) * fogTint[gameMapX,gameMapY])` | Chains with SE's detour. When a tile's fog state changes, call `triggerTMTileRefresh` for it plus its +x/+y neighbours (their chevrons). Hovered tiles (`mouseOver`) skip setTileColour: minor. |
-| (a') last-seen building snapshot | detour `gameTile.GetTileData`: for explored-not-visible tiles, substitute the remembered `tileImage` | Snapshot is a `Sprite` ref taken when the tile was last visible. The native stream keeps updating `tileImage` underneath. |
-| (b) hide enemy units | postfix `GameMap.processTestMap` (or `LateUpdate`): for each `chimps`/`flies`/`buildingAnims` entry not on a visible tile, `gameObject.SetActive(false)`. Also restore in SE `OnUnitUnityVisualRemove` | Owner via `GameUnitManagerAPI.GetOwner(objectID)` (`r_ControllableForPlayerId`). |
-| (b') unit ghosts | own GameObjects copying `sprite`, `color`, `sortingOrder`, `position` when a seen enemy leaves vision; destroyed when its tile is seen again | Never touches the game's pool. |
-| (b'') click/cursor leak | postfix `GameMap.grabTroopsOnScreen` (`GameMap.cs:4048`): strip hidden ids from the result and `chimpsUnderCursor` | Otherwise the attack cursor reveals hidden enemies and you can target them. |
-| (c) minimap | prefix/replace `GameMap.ApplyRadarMap`: copy `lastRadarMap`, multiply by fog mask in radar space, `SetPixelData(copy)` | Needs a calibrated pixel<->tile mapping per zoom and rotation. |
+| Own units/buildings, positions, owner, allies, local player, map size, tick | **SE-only** | `GameUnitManagerAPI.QueryUnits`, `GameBuildingManagerAPI`, `GamePlayerManagerAPI`, `GameTileManagerView.CurrentMapSize`, `GameTimeManagerAPI.OnTick` |
+| Ranged firing range per type | **SE-only** (calibration) | No range table exists in SE. Measure it with `ProjectileR3EventHooks.OnProjectileSpawn` |
+| Tile -> Unity world position | **SE-only** | `SHCDESE.CoordinateConverter.ConvertLocalTileToCameraWorld` (includes terrain height) |
+| Black unexplored / grey explored tiles | **overlay** (approximate) or **needs game hook** (exact) | Row-sorted overlay meshes (section 3). The exact version is a one-line colour multiply inside the `gameTile.setTileColour` detour that SE already owns internally |
+| Hide live enemy units outside vision | **SE-only** | Toggle `Chimp.gameObject` inside the `UnitR3EventHooks.OnUnitUnityVisualInterpolate` handler (fires every frame for every rendered unit) |
+| Block clicking/targeting hidden enemies | **SE-only** | `GameUnitManagerAPI.SetSelectable(id, false)` filters them out of native troop selection and under-cursor lists |
+| Last-seen unit ghosts | **overlay** | Our own SpriteRenderers copying the unit's sprite when vision is lost |
+| Last-seen (frozen) enemy buildings | **needs game hook** | Buildings are tile sprites. Freezing them means substituting the sprite in `gameTile.GetTileData`. An overlay can only cover them, not freeze them |
+| Hide enemy building animations / projectiles / animals in grey areas | overlay-tier loop (no detour) or **needs game hook** | No SE event. A LateUpdate pass over `GameMap` object dictionaries works without a detour |
+| Minimap fog | **overlay** (post-process) + calibration | Darken `GameMap.getRadarTexture()` in our LateUpdate. The pixel<->tile mapping is native and undocumented **[unverified]** |
+| AI unaffected, MP-safe | **SE-only** | Never write native memory. The only input-side change is `SetSelectable`, which acts on local input |
 
-## 2. Data
+Everything except exact tile tinting and frozen building snapshots works without any game hook. Both
+of those come down to one SE feature request: a public per-tile colour/sprite override on hooks SE
+already has (section 5).
 
-- **Player's units:** `GameUnitManagerAPI.Instance.QueryUnits()` / `GetUnitsAsSpan()` over the native
-  array (10,000 slots, `API/GameUnitManagerAPI.cs:40,309`). Per unit: `r_AliveState`,
-  `r_ControllableForPlayerId` (owner, `:588-596`), type (`GetType` -> `eChimps`),
-  `r_CurrentTilePositionX/Y` (native "local" tile coords, `Interop/GameUnit.cs:74-75`). Local player:
-  `GamePlayerManagerAPI.Instance.GetLocalPlayerId()` (`API/GamePlayerManagerAPI.cs:1584`). Buildings:
-  `GameBuildingManagerAPI.GetAllAliveBuildings/GetOwner/GetType/GetBeginTileId` (`API/GameBuildingManagerAPI.cs:508,904,937,985`).
-- **Tick:** `GameTimeManagerAPI.Instance.OnTick` fires inside the native sim loop (sim thread,
-  `Detours/BulkTimeDetours.cs:36-62`), not when paused. That is the consistent point to snapshot
-  own-unit positions (read-only). Unity work must go through `UnityMainThreadDispatcher` or a main-thread
-  poll.
-- **Coordinates:** native tile (x,y) in 0..799 == `GameMapTile.gameMapX/gameMapY` == SE local tile
-  coords (proven by SE's visualizer lookup). SE packs native grids by
-  `tileId = x + MapRowLookupTable[3*y]` (`API/GameTileManagerAPI.cs:507`, 320,800 cells,
-  `Interop/GameTileManagerView.cs:20`). Native -> Unity tilemap cell:
-  `GameMap.mapGameTileToTilemapCoord(gx, gy, out tx, out ty)` (rotation-aware; the map is centred in
-  800-space with offset `(800 - tilemapSize)/2`). Unity cell -> world:
-  `MainControls.instance.getCellCentre(x,y)` (used by `getSpritePosVector`, `GameMap.cs:1664`). Map sizes
-  160..800 (`MainViewModel.cs:39138-39146`). **Store fog in native coords** (`byte[800*800]`) so map
-  rotation does not matter. Only the Unity refresh needs the conversion.
+## 1. SE-only findings
 
-## 3. Ranged firing range per unit type
+### 1.1 Vision sources [SE-only]
+- **Units:** `GameUnitManagerAPI.Instance.QueryUnits()` + `ExecuteQuery(results, predicate, AliveState?,
+  eChimps?, PlayerRelationship?, povPlayerId)` (`API/GameUnitManagerAPI.cs:1654,1668`).
+  `PlayerRelationship` = Any/Allied/Enemy/Own (`Interop/Enums/PlayerRelationship.cs`). Allied gives
+  shared ally vision for free (a design choice to make). Per unit: `GetOwner`
+  (`r_ControllableForPlayerId`, `:588`), `GetType` -> `eChimps` (`:604`),
+  `GetCurrentLocalTilePosition` (native tile x,y, `:1077`), `IsValid` (alive, `:507`). The array has
+  10,000 slots (`:40`), and `GetUnitsAsSpan()` (`:309`) gives zero-copy iteration.
+- **Buildings (structure vision):** `GameBuildingManagerAPI.GetAllAliveBuildings/GetOwner/GetType/
+  GetBeginTileId/GetOccupyTileGridSize` (`API/GameBuildingManagerAPI.cs:508,904,937,985,1004`). The
+  `BuildingR3EventHooks` spawn/delete events can rebuild the static structure-vision layer only on change.
+- **Local player / teams:** `GamePlayerManagerAPI.GetLocalPlayerId()` (`API/GamePlayerManagerAPI.cs:1584`),
+  `GetPlayerTeam(id)` (`:1742`).
+- **Map size:** `GameTileManagerAPI.Instance.TileManager.CurrentMapSize` (`Interop/GameTileManagerView.cs:221`).
+  Sizes run 160..800. Native tile coords span 0..799, and SE packs grids as
+  `tileId = x + MapRowLookupTable[3*y]` (`API/GameTileManagerAPI.cs:507`, 320,800 cells).
+- **Terrain data for later line-of-sight:** `GetHeightLayer()`, `GetLogicLayer()`, etc.
+  (`API/GameTileManagerAPI.cs:179-320`), read-only live spans.
+- **Tick:** `GameTimeManagerAPI.Instance.OnTick` (`API/GameTimeManagerAPI.cs:137`) fires inside the
+  native sim loop (sim thread, `Detours/BulkTimeDetours.cs:36-62`) and not while paused. Snapshot
+  own-unit positions there (read-only), compute vision off-thread, and hand Unity work to
+  `UnityMainThreadDispatcher.Instance.Enqueue` (`API/UnityMainThreadDispatcher.cs`) or our own
+  MonoBehaviour.
 
-**Not found in managed code or SE.** Assembly-CSharp has no range table (grep), `Assets/` holds only
-GUI/Text, and SE exposes ranged *damage* tables (`GameGlobalsManager.cs:99-102,375-410`) and
-`AssassinDetectionRange` (`:184,1865`) but no firing range. The value lives in native CrusaderDE.dll,
-probably as immediates in the unit behaviour/targeting code. **[unverified]**
+### 1.2 Ranged firing range [SE-only via calibration]
+SE has ranged *damage* tables (`GameGlobals/GameGlobalsManager.cs:99-102`) and
+`AssassinDetectionRange` (`:184`), but **no firing-range data**. Assembly-CSharp and the game's
+`Assets/` have none either, so the value lives in native CrusaderDE.dll **[unverified]**.
+SE-only route: subscribe to `ProjectileR3EventHooks.OnProjectileSpawn`
+(`EventAPI/Projectiles/ProjectileSpawnEventArgs.cs`: `SourceUnitId`, `SourceWorldTileX/Y`,
+`TargetWorldTileX/Y`, `ProjectileType`). Resolve the shooter type with `GetType(SourceUnitId)`, log the
+max distance per `eChimps` in a debug build, and ship the results as config defaults (world tiles = 8
+per local tile, `GameUnitManagerAPI.cs:449`). If live values are ever needed (other mods changing
+ranges), that is an SE request: expose the native range immediates the way SE exposes
+`AssassinDetectionRange`.
 
-Options, in order:
-1. **Empirical calibration (recommended, cheap):** subscribe to `ProjectileR3EventHooks.OnProjectileSpawn`
-   (`EventArgs`: `SourceUnitId`, `SourceWorldTileX/Y`, `TargetWorldTileX/Y`, `ProjectileType`) and log
-   max distance per shooter `eChimps` in a debug build. Ship those as config defaults.
-2. RE the native targeting function in Ghidra (next to `c_game_unit_behaviour_handler`, where SE
-   found the assassin range) and add an SE-style signature. Only needed for live values if other mods
-   change ranges.
-Unit types that need defaults: archer, crossbowman, arab bow, slinger, horse archer, skirmisher
-(javelin), fire thrower (grenadier), bedouin ranged units, plus siege (catapult, trebuchet, mangonel,
-fire ballista), which should probably get their own override. Melee and workers use the margin only.
-**All numbers [unverified] until the calibration run.**
+### 1.3 Coordinates [SE-only]
+- Native tile (x,y) == SE local tile == `GameMapTile.gameMapX/Y`. SE's own tile visualizer relies on
+  this (`ImMenu/Visualizers/DebugGridVisualizer.cs:405` -> `GetTileId(x,y)`).
+- Tile -> Unity world: `SHCDESE.CoordinateConverter.ConvertLocalTileToCameraWorld(Vector2 localTile)`
+  (`Math/CoordinateConverter.cs`, public static). It is rotation-aware and adds terrain height.
+  Reverse (screen centre -> tile): `GamePlayerManagerAPI.GetScreenCenterTilePosition()`
+  (`API/GamePlayerManagerAPI.cs:668`). Map rotation: `GetMapRotation`-style accessors at `:1053-1063`.
+- Store fog in native coords (`byte[800*800]`) so map rotation never invalidates it.
 
-## 4. Performance
+### 1.4 Unit hiding + ghosts [SE-only]
+- `UnitR3EventHooks.OnUnitUnityVisualInterpolate` (Pre) carries the `Chimp` (`EventAPI/Units/
+  UnitUnityVisualInterpolateEventArgs.cs`). SE raises it from its detour on `GameMap.interpChimp`
+  (`ManagedHooks/GameMap_Hooks.cs:16`). The game calls that for **every Unity-side unit every frame**
+  via `lerpChimps` (game `GameMap.cs:2529`). In the handler: `chimp.gameObject.SetActive(visible)`.
+  All sub-sprites (weapon, HP bar, siege flag) are children of `chimp.gameObject` (game
+  `GameMap.cs:2066,2109`), so this hides the whole unit. The game's pool re-activates objects on reuse
+  (game `ObjectPool.cs:~240`), so hidden state cannot leak into recycled sprites.
+  `chimp.objectID` == native unit id -> `GetOwner`.
+- `OnUnitUnityVisualSpawn` (`SpriteRenderer` + GameObject) and `OnUnitUnityVisualRemove` cover
+  spawn and removal (restore state, drop ghosts).
+- `GameUnitManagerAPI.SetVisualHidden(id, bool)` (`:1227`) also exists, but it only disables the main
+  `sprRenderer` (children stay visible), so the event route above is better.
+- Ghosts (last-seen units) [overlay]: when a visible enemy's tile leaves vision, copy
+  `sprRenderer.sprite/color/sortingOrder` + `chimp.position` into our own pooled SpriteRenderer.
+  Destroy the ghost when that tile is seen again. SE's `GameAfterImageManager`
+  (`API/GameAfterImageManager.cs`) is a working example of cloning unit sprites.
 
-- Largest map 800: ~320k tiles. Fog grid `byte[640000]` (native coords) + generation-stamped
-  visibility so no per-pass clear.
-- Vision pass cost ~ units x pi*R^2. With R=40 tiles (~5,000 cells) and 500 own units that is about
-  2.5M cell writes. On Mono that is ~5-15 ms **[estimate]**, which is too much per frame but fine at
-  4-5 Hz. Cuts:
-  - **Coalesce by cell:** bucket units into 4x4 tile cells and stamp one disc per cell with the max
-    radius. An army standing in a blob costs about as much as one unit.
-  - Precompute per-radius **row-span tables** (a disc = list of x-spans per dy). This avoids sqrt and
-    branches in the inner loop.
-  - Structures (small or zero radius) change rarely: stamp them into a static layer only on
-    build/destroy events.
-  - Compute off the main thread from a position snapshot taken in `OnTick`. Only the diff
-    (tiles whose state changed) goes to the main thread.
-- Overlay update: only tiles whose state changed get `triggerTMTileRefresh` (plus 2 chevron
-  neighbours). Never call `triggerTMFullRefresh` per pass (it refreshes all 801 row tilemaps). On the first
-  pass after map load, a full refresh is fine. Off-screen dirty tiles are deferred by the game's
-  own row visibility.
-- Unit hiding: one pass over `GameMap.chimps` (on-screen only, low hundreds) per render frame, O(1)
-  grid lookup each.
-- Setting: `UpdateRateHz` (default 5), `VisionCellSize` (default 4).
+### 1.5 Click/cursor leak [SE-only]
+`GameUnitManagerAPI.SetSelectable(unitId, false)` (`:1494`) zeroes those ids in the selected,
+under-cursor and on-screen lists of the native `DLL_TroopSelection` call (`Detours/BulkUnitDetours.cs:
+1177-1197`). Hidden enemies can then be neither hovered (no attack cursor) nor targeted. That function
+is the Unity->native *input* entry point, so filtering it only changes what this player orders. The
+order still goes out as a lockstep chore, so peers stay in sync.
 
-## 5. Multiplayer
+### 1.6 Settings UI [SE-only]
+`GameXAMLManagerAPI.RegisterLobbyModSettings(plugin, name, viewModel, xaml)` (`API/GameXAMLManagerAPI.cs:182`)
+plus `SyncSettingsToNewPlayer`. This could let the host enforce "fog on for everyone" in MP lobbies.
+It is optional; the SPEC wants per-player visuals.
 
-- The sim is native and lockstep: player input becomes chores (`Platform_Multiplayer.SendChores`,
-  `DLL_ReceiveChore`, `EngineInterface.cs:3773`), there is a CRC/resync path (`DLL_CRC`,
-  `Platform_Multiplayer.resyncing*`, `HUD_MPResync`), and the Unity side only *consumes* render buffers.
-  So visual-only changes (tile colour, sprite enable, own ghost objects, a radar pixel copy) cannot
-  diverge sim state. **Rule: the fog mod never writes native memory** (no `SetIsInvisible`, no grid
-  writes, no native detours that alter return values).
-- What does feed back into the sim is local input. Mouse tile/depth and `selectedChimps` go into
-  `DLL_RunTick`, and `grabTroopsOnScreen` reads Unity chimp positions. Filtering hidden enemies out of
-  selection/targeting only changes which command *this* player issues, and that command is still sent
-  as a chore to every peer. This is the same as a player not clicking there, so it cannot desync.
-- Any vision computation must depend only on the local player (`GetLocalPlayerId`). It can use any
-  thread and timing, because nothing it produces reaches the sim.
+## 2. Overlay: can a plugin-owned layer darken tiles by state?
 
-## 6. Leaks outside the map view (scope decision for the author)
-The game still shows information that fog hides on the map: battle SFX positioned in fog
-(`SFXManager`), native cursor/hover info (record type 5, building-name tooltips), HUD panels
-(lords/allies panel, `OnScreenText` messages like attack warnings), and the radar until it is fogged.
-Recommend: radar = in scope (SPEC setting). The others are follow-ups.
+**Yes, approximately, with no game hook.** How the map is drawn (read from the decompile, read-only):
+- The camera is orthographic 2D (`CameraControls2D.cs:214`). Terrain + buildings are Unity Tilemaps,
+  one per screen row, with `sortingOrder = -20000 + row*49` (`TilemapManager.cs:209`). Units use the
+  same band: `-20000 + row*49 + 8..45` (`GameMap.cs:1851,1863`). Cursor = 32000, HP bars up to 32767.
+- So each screen row owns a 49-wide sorting band. A plugin mesh at `-20000 + row*49 + 48` draws over
+  that row's ground, buildings and units, and **under** every row in front of it. Occlusion is correct
+  without touching game code.
 
-## 7. Top risks
-1. **Radar mapping** (pixel <-> tile, per zoom level and rotation) is native. It needs a calibration
-   probe (e.g. paint a known tile set and compare). It could slip, but it is isolated to one feature.
-2. **Ranged ranges** are not available in data. They depend on the projectile calibration run.
-3. **Diff stream semantics [unverified]:** if native only re-sends a tile or unit when it changes,
-   snapshot logic must never *drop* records (it should substitute at draw time instead, which is
-   the design above). Probe: count records per type per buffer with the camera idle.
-4. **Hook overlap with SE:** SE already detours `setTileColour` and `interpChimp/deleteChimp`. MonoMod
-   chaining works, but when an SE visualizer is active it `return`s without calling the trampoline, so
-   fog is off during SE debug overlays (acceptable).
-5. **Tall sprites:** a building or unit in fog can visually overlap a visible tile. This is cosmetic.
-6. SE is updated often (the author tracks the latest). The fog mod depends only on public SE API plus
-   Assembly-CSharp member names, and it should fail soft if a hook target is missing.
+Design [overlay]:
+- One plugin MeshRenderer per on-screen row (rows the camera shows ~ `GameMap.ScreenTilesHigh`, a
+  few hundred at most), Sprites-Default material, vertex colours (black alpha 1 / black alpha 0.5).
+- Quads: the tile diamond (1 x 0.5 world units, centred at `ConvertLocalTileToCameraWorld`, with
+  height). For tiles with a building/cliff sprite, extend the quad up to the sprite top
+  (`GameMapTile.tileImage.rect.height`, or `buildingHeight`), so tall art is covered too.
+- Rebuild only the rows whose fog changed or that scrolled into view. Camera moves can be detected
+  from `Camera.main.transform.position` (no hook).
 
-## 8. First milestone (proves the approach)
+Limits of the overlay (why it is "approximate"):
+- Rectangular or diamond cover, not the sprite silhouette. At fog edges, a tall visible building next
+  to a fogged tile can be partly darkened, or a fogged tall sprite's edge can show. This is cosmetic.
+- Grey "explored" is a dark tint *over live content*. Live enemy buildings under grey would still update
+  (new building visible, destroyed one vanishes). A true frozen snapshot of buildings is **not reachable
+  by overlay**.
+- The mesh code is ~300-500 lines, against a ~20-line colour multiply if the tile colour were hookable.
 
-**M1 - "vision darkening", single-player, no snapshots:**
-1. Plugin `CrusaderDEFogOfWar` (BepInEx 5, depends on SHCDESE, same csproj pattern as
-   `crusader-de-tweaker-se28`: MonoMod `Hook`, Tomlyn config). Config file: `Enabled`, `UpdateRateHz`,
-   `VisionRadius` (flat, e.g. 30), `ExploredBrightness` (0.5), `UnexploredBrightness` (0.0).
-2. On `GameTimeManagerAPI.OnTick` every N ticks: snapshot `(x,y)` of alive units owned by
-   `GetLocalPlayerId()`.
-3. Compute `state[800*800]` (0 unexplored / 1 explored / 2 visible) with span-table discs, then diff
-   against the previous pass.
-4. Main thread: for each changed tile, convert with `mapGameTileToTilemapCoord` and
-   `getMapTile(...).row/column`, then `triggerTMTileRefresh`. Detour `gameTile.setTileColour` to multiply by
-   the state tint.
-5. Done when: in a skirmish, black map except around the lord/troops, explored areas grey, and it
-   recolours as troops walk. No log errors. Frame time delta measured at 5 Hz on a 400 map.
+## 3. Minimap [overlay + calibration]
+- `GameMap.getRadarTexture()` is public (game `GameMap.cs:586`). The game rewrites it each frame in
+  `Director.Update` -> `ApplyRadarMap` (game `Director.cs:511`). A plugin `LateUpdate` can darken
+  that texture after the game writes it (GetPixelData -> multiply -> Apply) with no hook. Cost is up to
+  800x800x4 bytes per frame at the fully zoomed-out radar. Throttle it to radar-changed frames.
+- **Blocker [unverified]:** native code draws the radar (`DLL_RunTick(..., radarMap, radarMapWidth,
+  radarMapHeight, radarZoom, ...)`), and SE has no radar API. Radar pixel <-> tile mapping per zoom
+  (124 px camera-following vs full-map) and per rotation must be calibrated at runtime (e.g. paint our
+  keep's tiles in a test pattern and compare).
+- Noesis alternative: `GameXAMLManagerAPI.FindGlobalElement("RefRadarMapGrid"...)` (`:962`) to lay a
+  Noesis Image over the radar. It has the same mapping problem, so the texture post-process is simpler.
 
-**M2:** hide enemy chimps/flies/buildingAnims outside vision + `grabTroopsOnScreen` filter.
-**M3:** last-seen snapshots (GetTileData sprite substitution for buildings, ghost sprites for units).
-**M4:** radar fog (after calibration). **M5:** per-type radii from the projectile calibration.
-Debug harness in M1: log the record-type counts per buffer (risk 3) and the projectile distance
-logger (risk 2). Both are read-only.
+## 4. Multiplayer [SE-only rule]
+The sim is native lockstep: inputs become chores (`Platform_Multiplayer.SendChores`, `DLL_ReceiveChore`),
+there is CRC/resync, and Unity only consumes a one-way render buffer (game `Director.cs:471-529`,
+`EngineInterface.cs:3837`). Rule: **the fog mod never writes native memory** and never uses
+`SetIsInvisible`, `SetVisualHidden` on native state, grid writes, or native detours. Allowed:
+Unity objects, reading SE spans, `SetSelectable` (local input filter). Vision depends only on
+`GetLocalPlayerId()` (+ allies if chosen).
+
+## 5. Needs game hook: minimal list (candidate SE API requests for Rawra)
+
+| # | What | Game method (Assembly-CSharp) | SE already hooks it? | Suggested SE API |
+|---|---|---|---|---|
+| H1 | Exact tile tint (black/grey) | `gameTile.setTileColour(GameMapTile, Vector3Int, int light)` (private, `gameTile.cs:6`) | **Yes**: `ManagedHooks/GameTile_Hooks.cs`, used internally by 3 ImGui visualizers | `GameTileManagerAPI.RegisterTileColorModifier(Func<int x,int y,Color,Color>)`, applied after vanilla colour, plus public `RefreshTileVisual(x,y)` / `RefreshTileVisuals(IEnumerable)` wrapping `TilemapManager.triggerTMTileRefresh` (the only public route today is the internal `triggerTMFullRefresh`, which redraws all 801 row tilemaps) |
+| H2 | Frozen last-seen buildings | `gameTile.GetTileData(Vector3Int, ITilemap, ref TileData)` (`gameTile.cs:117`) | No | `RegisterTileSpriteOverride(Func<int x,int y,Sprite?>)`: return the remembered sprite for fogged tiles |
+| H3 | Hide non-unit sprites (building anims, flies, orgs, pixies) | `GameMap.addUpdateBuildingAnim/addUpdateFly/addUpdateOrg/addUpdatePixie` (`GameMap.cs:3419,2863,3284,3576`) | No | `OnBuildingAnimUnityVisualSpawn` etc., mirroring `OnUnitUnityVisualSpawn`, or one generic `OnSpriteUnityVisualUpdate(kind, id, mapX, mapY, GameObject)`. *Workaround without a hook:* a LateUpdate loop over `GameMap.instance.buildingAnims/flies/orgs` toggling `gameObject.SetActive` (reads private fields via the publicized assembly SE ships with). |
+| H4 | Minimap fog without per-frame texture read-back | `GameMap.ApplyRadarMap()` (`GameMap.cs:1609`) | No | `OnRadarApply(byte[] bgra, int size, zoom, rotation)` before `SetPixelData`, plus a documented radar pixel <-> tile helper (the mapping is the real ask) |
+| H5 | Live firing ranges (optional) | native, not Assembly-CSharp | n/a | `GameUnitManagerAPI.GetRangedAttackRange(eChimps)`, like `AssassinDetectionRange` |
+
+With H1 alone, the tile part of M1 becomes trivial and exact. H2 is needed only for the frozen-building
+part of the snapshot feature. H3 and H4 have hook-free workarounds.
+
+## 6. Performance
+- Fog grid `byte[640000]` (native coords) with generation stamps (no per-pass clear). Vision pass cost
+  ~ units x pi*R^2. R=40 (~5k cells) x 500 own units ~ 2.5M writes ~ 5-15 ms on Mono **[estimate]**.
+  Run it at 4-5 Hz off the main thread from the `OnTick` snapshot. Group units into 4x4 tile cells
+  (one disc per occupied cell at max radius) and precompute disc row-spans. Structures go in a static
+  layer rebuilt on building events.
+- The main thread gets only the changed-tile diff. Overlay: rebuild affected on-screen row meshes (each
+  ~ up to a few hundred quads). H1 route: refresh changed tiles individually.
+- Unit hiding: O(1) grid lookup per rendered unit per frame inside the SE event.
+
+## 7. Leaks outside the map view (scope for the author)
+Battle SFX positioned in fog (`SFXManager`), the native hover tooltip/cursor, HUD panels and
+`OnScreenText` warnings. These are out of scope for M1 and listed for later.
+
+## 8. Risks
+1. Radar mapping (native, undocumented) needs runtime calibration.
+2. Ranges exist only through calibration until SE exposes them.
+3. Overlay visual quality at fog edges on tall sprites (cosmetic). It can be removed later if H1/H2 land.
+4. **[unverified]** The render buffer looks like a diff stream (a `file==0` record deletes an object,
+   and native gets the camera bounds). None of the SE-only/overlay designs drop game records, so this
+   only matters for H2.
+5. SE version churn. Depend only on public SE API plus the few public `GameMap` reads above, and fail
+   soft (log, disable the feature) if a member is missing.
+
+## 9. First milestone (SE-only + overlay, zero game hooks)
+
+**M1 - "vision darkening", single-player:**
+1. BepInEx 5 plugin `CrusaderDEFogOfWar`, depends on SHCDESE (same csproj pattern as
+   `crusader-de-tweaker-se28`), own TOML config: `Enabled`, `UpdateRateHz`=5, `VisionRadius`=30 (flat),
+   `ExploredAlpha`=0.5, `UnexploredAlpha`=1.0.
+2. `GameTimeManagerAPI.OnTick` every N ticks: snapshot alive own units (`QueryUnits`, Own, local player).
+3. Worker: compute `state[800*800]` (0/1/2) and diff it.
+4. Main thread: per-row overlay meshes (section 2) for on-screen rows, rebuilt on fog diff or camera move.
+5. `OnUnitUnityVisualInterpolate`: hide enemy chimps on non-visible tiles, and call `SetSelectable(false)`
+   for them.
+6. Debug-only probe: `OnProjectileSpawn` range logger -> fills `VisionRadius` per type for M2.
+
+Done when a skirmish shows black except around the lord and troops, grey explored areas, enemies
+hidden and unclickable outside vision, no log errors, and a measured frame-time delta on a 400 map.
+
+**Next:** M2 per-type radii from the calibration. M3 unit ghosts [overlay]. M4 radar fog
+[overlay + calibration]. M5 frozen buildings (wait for H2 or accept "dimmed live" buildings). In
+parallel: send Rawra the H1-H4 requests.
