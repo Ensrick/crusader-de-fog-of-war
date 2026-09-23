@@ -25,6 +25,8 @@ namespace CrusaderDEFogOfWar.Config
         // Performance / diagnostics
         public static ConfigEntry<float> UpdateIntervalSeconds;
         public static ConfigEntry<bool> DebugLogging;
+        public static ConfigEntry<bool> ProbeRenderRecords;
+        public static ConfigEntry<bool> ProbeProjectileRanges;
 
         public static string ConfigPath => Path.Combine(Paths.ConfigPath, PluginInfo.PLUGIN_GUID, PluginInfo.PLUGIN_GUID + ".cfg");
 
@@ -33,11 +35,11 @@ namespace CrusaderDEFogOfWar.Config
             var cfg = new ConfigFile(ConfigPath, saveOnInit: true);
 
             Enabled = cfg.Bind("General", "Enabled", true,
-                "Master switch. False = the mod does nothing (no fog, no vision tracking).");
+                "Master switch. False = the mod does nothing (no fog, no vision tracking, no game hooks installed). Read at game start.");
 
             BaseUnitVisionTiles = cfg.Bind("Vision", "BaseUnitVisionTiles", 20,
                 "Vision radius in map tiles for a unit with no ranged attack. Ranged units see their firing range plus VisionMarginTiles " +
-                "(per-unit ranges are not wired yet in 0.1.0: every unit uses this value plus the margin).");
+                "(per-unit ranges are not wired yet: every unit uses this value plus the margin).");
             VisionMarginTiles = cfg.Bind("Vision", "VisionMarginTiles", 5,
                 "Extra tiles of sight beyond a unit's firing range.");
             VisionMultiplier = cfg.Bind("Vision", "VisionMultiplier", 1.0f,
@@ -60,6 +62,12 @@ namespace CrusaderDEFogOfWar.Config
                     new AcceptableValueRange<float>(0.05f, 5f)));
             DebugLogging = cfg.Bind("Debug", "DebugLogging", false,
                 "Log vision statistics every update. High log volume; for diagnosing only.");
+            ProbeRenderRecords = cfg.Bind("Debug", "ProbeRenderRecords", false,
+                "Read-only probe: count the game's render-list records per type and log a summary every 60 s. " +
+                "Research aid for the unit-snapshot feature; leave off for normal play. Read at game start.");
+            ProbeProjectileRanges = cfg.Bind("Debug", "ProbeProjectileRanges", false,
+                "Read-only probe: measure shooter-to-target distance per unit type from every projectile fired and log " +
+                "min / median / max every 60 s. Used to derive firing ranges for per-unit vision. Read at game start.");
         }
     }
 }
