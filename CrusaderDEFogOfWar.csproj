@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- BepInEx 5 plugin for Stronghold Crusader: Definitive Edition, on SHCDE-SE 2.8.0+.
+       Build: dotnet build -c Release   (output: bin\Release\; deploy with scripts\deploy.ps1)
+       GameDir comes from Directory.Build.props; ShcdeseDir defaults to the installed Script Extender. -->
+  <PropertyGroup>
+    <TargetFramework>net481</TargetFramework>
+    <AssemblyName>CrusaderDEFogOfWar</AssemblyName>
+    <RootNamespace>CrusaderDEFogOfWar</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <ShcdeseDir Condition=" '$(ShcdeseDir)' == '' ">$(GameDir)\BepInEx\plugins\000shcdese</ShcdeseDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="BepInEx"><HintPath>$(GameDir)\BepInEx\core\BepInEx.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="SHCDESE"><HintPath>$(ShcdeseDir)\SHCDESE.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="R3"><HintPath>$(ShcdeseDir)\R3.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="RedBird.X64"><HintPath>$(ShcdeseDir)\RedBird.X64.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="RedBird.Core"><HintPath>$(ShcdeseDir)\RedBird.Core.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="RedBird.Abstractions"><HintPath>$(ShcdeseDir)\RedBird.Abstractions.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="System.Memory"><HintPath>$(ShcdeseDir)\System.Memory.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="UnityEngine"><HintPath>$(GameDir)\Stronghold Crusader Definitive Edition_Data\Managed\UnityEngine.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="UnityEngine.CoreModule"><HintPath>$(GameDir)\Stronghold Crusader Definitive Edition_Data\Managed\UnityEngine.CoreModule.dll</HintPath><Private>False</Private></Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <!-- _decompiled\ = research-only game code (gitignored); never compiled or shipped. -->
+    <Compile Remove="_decompiled/**" />
+    <None Remove="_decompiled/**" />
+    <None Include="info.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
