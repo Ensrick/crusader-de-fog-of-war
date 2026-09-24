@@ -1,3 +1,13 @@
+0.5.0 - Choice of fog method, allies never hidden (unreleased, 2026-09-23):
+
+       - New setting [Look] FogMethod = TileTint | Overlay (default TileTint), read at game start.
+         TileTint: the 0.2.0 tile colour tint (detour on gameTile.setTileColour, chained with SHCDE-SE's, skipped while an SE heat map is shown); the hook is installed only with this method.
+         Overlay: the 0.3.0 plugin-drawn row overlay, no game hook (small artifacts next to tall buildings at fog edges).
+       - Enemy unit hiding now never hides your own or ALLIED players' units (allied = same team in SE's team list; team 0 counts as no team). Enemies and neutral animals are still hidden outside your vision.
+       - New setting [Vision] ShareAllyVision (default true): allied players' units also reveal the map for you.
+       - The log lists the teams once per game and whenever they change: "[Vision] Teams (player:team, * = you or allied): ...".
+       - ProbeRenderRecords only runs with FogMethod = TileTint (it hooks a game method); ProbeProjectileRanges works with both.
+
 0.4.0 - Tile tint + enemy units hidden outside vision (unreleased, 2026-09-23):
 
        - Fog on the ground is the 0.2.0 tile tint again (gameTile.setTileColour detour chained with SHCDE-SE's; exact, no overlay artifacts). The 0.3.0 row overlay is removed.

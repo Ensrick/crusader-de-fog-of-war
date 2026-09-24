@@ -1,7 +1,8 @@
 // BepInEx entry point. Init order follows the SHCDE-SE rules: subscribe in Awake, touch game APIs only
-// after LibraryLoaded, and only READ session state inside the session hooks. No game-state writes: the
-// fog is a tile colour tint (one detour on gameTile.setTileColour, chained with SE's) and enemy units are
-// hidden through SE's unit visual events + SetSelectable (local input only).
+// after LibraryLoaded, and only READ session state inside the session hooks. No game-state writes. The fog
+// is drawn by one of two methods ([Look] FogMethod, read at start): TileTint (one detour on
+// gameTile.setTileColour, chained with SE's; the default) or Overlay (plugin-owned row meshes, no game
+// hook). Enemy units are hidden through SE's unit visual events + SetSelectable (local input only).
 using BepInEx;
 using BepInEx.Logging;
 using CrusaderDEFogOfWar.Config;
@@ -25,6 +26,9 @@ namespace CrusaderDEFogOfWar
         private static bool _running;
         private static bool _suspended; // Enabled switched off while the game runs
 
+        /// <summary>FogMethod as read at game start; the TileTint hook is installed only for TileTint.</summary>
+        internal static FogMethod ActiveMethod { get; private set; } = FogMethod.TileTint;
+
         private void Awake()
         {
             Logger = base.Logger;
@@ -44,11 +48,17 @@ namespace CrusaderDEFogOfWar
             if (_initialized) return;
             _initialized = true;
 
-            // Installed after SE's own detours (SE creates them during its Awake), so our tile hook chains on top.
-            FogRenderer.Install();
+            ActiveMethod = FogSettings.Method.Value;
+            if (ActiveMethod == FogMethod.TileTint)
+            {
+                // Installed after SE's own detours (SE creates them during its Awake), so our tile hook chains on top.
+                FogRenderer.Install();
+                if (FogSettings.ProbeRenderRecords.Value) RenderRecordProbe.Install();
+            }
+            else if (FogSettings.ProbeRenderRecords.Value)
+                Logger.LogInfo("[Probe] ProbeRenderRecords ignored: it hooks a game method and only runs with FogMethod = TileTint.");
             VisionTracker.Install();
             EnemyUnitHider.Install();
-            if (FogSettings.ProbeRenderRecords.Value) RenderRecordProbe.Install();
             if (FogSettings.ProbeProjectileRanges.Value) ProjectileRangeProbe.Install();
 
             MapLoaderR3EventHooks.OnStartMap.Observable
@@ -66,12 +76,15 @@ namespace CrusaderDEFogOfWar
                 .Subscribe(_ => EndSession("map unload"));
 
             _running = true;
-            Logger.LogInfo($"{PluginInfo.PLUGIN_NAME} ready: fog drawing {(FogRenderer.Installed ? "on" : "OFF (hook unavailable, see above)")}.");
+            string drawing = ActiveMethod == FogMethod.Overlay ? "Overlay (no game hook)"
+                : FogRenderer.Installed ? "TileTint (hook on gameTile.setTileColour)" : "OFF (TileTint hook unavailable, see above)";
+            Logger.LogInfo($"{PluginInfo.PLUGIN_NAME} ready: fog method {drawing}.");
         }
 
         private static void StartSession(string reason)
         {
             EnemyUnitHider.RestoreAll(reactivate: false);
+            FogOverlay.Clear();
             VisionTracker.StartSession(reason);
         }
 
@@ -79,6 +92,7 @@ namespace CrusaderDEFogOfWar
         {
             // Map unload: the game is pooling its sprites, so hidden units are only forgotten, not re-shown.
             EnemyUnitHider.RestoreAll(reactivate: false);
+            FogOverlay.Clear();
             VisionTracker.EndSession(reason);
         }
 
@@ -91,20 +105,22 @@ namespace CrusaderDEFogOfWar
             {
                 _suspended = true;
                 EnemyUnitHider.SetPaused(true);
-                FogRenderer.RequestFullRedraw();
+                if (ActiveMethod == FogMethod.TileTint) FogRenderer.RequestFullRedraw();
+                FogOverlay.Clear();
                 Logger.LogInfo("Enabled switched off: fog removed, hidden units shown again.");
             }
             else if (enabled && _suspended)
             {
                 _suspended = false;
                 EnemyUnitHider.SetPaused(false);
-                FogRenderer.RequestFullRedraw();
+                if (ActiveMethod == FogMethod.TileTint) FogRenderer.RequestFullRedraw();
                 Logger.LogInfo("Enabled switched on again: fog resumes.");
             }
             FogRenderer.Update();
             if (_suspended) return;
 
             VisionTracker.Tick(UnityEngine.Time.unscaledTime);
+            if (ActiveMethod == FogMethod.Overlay) FogOverlay.Update();
         }
     }
 }

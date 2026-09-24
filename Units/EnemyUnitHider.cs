@@ -1,4 +1,5 @@
-// Hides units the local player does not own while they stand outside the player's vision, using only
+// Hides enemy (and neutral) units while they stand outside the player's vision; the local player's and
+// allied players' units are never hidden. Uses only
 // SHCDE-SE: UnitR3EventHooks.OnUnitUnityVisualInterpolate fires every frame for every unit the game
 // draws (SE detours GameMap.interpChimp, which GameMap.lerpChimps calls per unit per frame). We toggle
 // the unit's GameObject (its weapon / HP bar / flag sprites are children, so they go with it) and make
@@ -66,7 +67,9 @@ namespace CrusaderDEFogOfWar.Units
                     var units = GameUnitManagerAPI.Instance;
                     if (units.IsValidId(id) && units.TryGetUnitById(id, out GameUnit* u) && u != null)
                     {
-                        if (u->r_ControllableForPlayerId != VisionTracker.LocalPlayerId)
+                        int owner = u->r_ControllableForPlayerId;
+                        // Never hide your own or allied units; enemies and neutral animals are hidden outside vision.
+                        if (owner != VisionTracker.LocalPlayerId && !Alliances.IsFriendly(owner))
                             hide = grid.Get(u->r_CurrentTilePositionX, u->r_CurrentTilePositionY) != TileState.Visible;
                     }
                 }

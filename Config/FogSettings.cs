@@ -6,6 +6,12 @@ using BepInEx.Configuration;
 
 namespace CrusaderDEFogOfWar.Config
 {
+    public enum FogMethod
+    {
+        TileTint,
+        Overlay,
+    }
+
     public static class FogSettings
     {
         public static ConfigEntry<bool> Enabled;
@@ -15,8 +21,10 @@ namespace CrusaderDEFogOfWar.Config
         public static ConfigEntry<int> VisionMarginTiles;
         public static ConfigEntry<float> VisionMultiplier;
         public static ConfigEntry<int> StructureVisionTiles;
+        public static ConfigEntry<bool> ShareAllyVision;
 
         // Look
+        public static ConfigEntry<FogMethod> Method;
         public static ConfigEntry<float> ExploredDarkness;
         public static ConfigEntry<bool> RememberEnemyBuildings;
         public static ConfigEntry<bool> RememberEnemyUnits;
@@ -46,7 +54,12 @@ namespace CrusaderDEFogOfWar.Config
                 "Scales every unit's vision radius. 2.0 = twice as far.");
             StructureVisionTiles = cfg.Bind("Vision", "StructureVisionTiles", 0,
                 "Vision radius of your buildings. 0 = buildings give no vision (only units reveal the map).");
+            ShareAllyVision = cfg.Bind("Vision", "ShareAllyVision", true,
+                "Units of allied players (same team) also reveal the map for you. Allied units are never hidden either way.");
 
+            Method = cfg.Bind("Look", "FogMethod", FogMethod.TileTint,
+                "How the fog is drawn. TileTint = recolours the map tiles themselves (exact; one game hook, chained with the Script Extender's). " +
+                "Overlay = the mod draws its own dark layer over each map row (no game hook; small artifacts at fog edges next to tall buildings). Read at game start.");
             ExploredDarkness = cfg.Bind("Look", "ExploredDarkness", 0.5f,
                 new ConfigDescription("How dark explored-but-not-visible ground is drawn: 0 = no tint, 1 = black.",
                     new AcceptableValueRange<float>(0f, 1f)));
@@ -64,7 +77,7 @@ namespace CrusaderDEFogOfWar.Config
                 "Log vision statistics every update. High log volume; for diagnosing only.");
             ProbeRenderRecords = cfg.Bind("Debug", "ProbeRenderRecords", false,
                 "Read-only probe: count the game's render-list records per type and log a summary every 60 s. " +
-                "Research aid for the unit-snapshot feature; leave off for normal play. Read at game start.");
+                "Research aid for the unit-snapshot feature; leave off for normal play. Only with FogMethod = TileTint (it is a game hook). Read at game start.");
             ProbeProjectileRanges = cfg.Bind("Debug", "ProbeProjectileRanges", false,
                 "Read-only probe: measure shooter-to-target distance per unit type from every projectile fired and log " +
                 "min / median / max every 60 s. Used to derive firing ranges for per-unit vision. Read at game start.");

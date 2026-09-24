@@ -65,6 +65,7 @@ namespace CrusaderDEFogOfWar.Vision
             {
                 int size = GameTileManagerAPI.Instance.GetCurrentMapSize();
                 LocalPlayerId = GamePlayerManagerAPI.Instance.GetLocalPlayerId();
+                Alliances.Reset();
                 Interlocked.Exchange(ref _pendingObservers, null);
                 _tickSeen = false;
                 _fallbackPolling = !_tickSubscribed;
@@ -142,7 +143,8 @@ namespace CrusaderDEFogOfWar.Vision
                 _changed.Clear();
                 grid.Recompute(observers, _changed);
                 _lastObserverCount = observers.Count;
-                FogRenderer.OnGridUpdated(grid, _changed, fullRefresh: !_firstPassDone);
+                if (Plugin.ActiveMethod == FogMethod.Overlay) FogOverlay.OnGridUpdated(grid, _changed);
+                else FogRenderer.OnGridUpdated(grid, _changed, fullRefresh: !_firstPassDone);
                 _firstPassDone = true;
 
                 // Summary every 30 s so a normal session shows tracking is alive; every update only in debug.
@@ -167,9 +169,12 @@ namespace CrusaderDEFogOfWar.Vision
             // M1: one radius for every unit. Per-unit firing range + margin arrives once the ranges are measured (docs/RESEARCH.md).
             int radius = (int)Math.Round((FogSettings.BaseUnitVisionTiles.Value + FogSettings.VisionMarginTiles.Value) * FogSettings.VisionMultiplier.Value);
             int local = LocalPlayerId;
+            Alliances.Refresh(local);
+            bool shareAllies = FogSettings.ShareAllyVision.Value;
             foreach (int id in units.GetAllAliveUnits())
             {
-                if (units.GetOwner(id) != local) continue;
+                int owner = units.GetOwner(id);
+                if (owner != local && !(shareAllies && Alliances.IsFriendly(owner))) continue;
                 var p = units.GetCurrentLocalTilePosition(id);
                 list.Add((p.X, p.Y, radius));
             }
