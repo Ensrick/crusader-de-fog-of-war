@@ -1,0 +1,10 @@
+[Info   :  SHCDE-SE] [T1-23:16:01.841] [GameAssetModManager] [RegisterAssetModCore] Mod [Crusader DE Fog of War] has no Lua scripts (Scripts/init.lua not found) - This is fine.
+[Info   :   BepInEx] Loading [Crusader DE Fog of War 0.5.0]
+[Info   :Crusader DE Fog of War] Crusader DE Fog of War 0.5.0 loading (settings: C:\Program Files (x86)\Steam\steamapps\common\Stronghold Crusader Definitive Edition\BepInEx\config\CrusaderDEFogOfWar\CrusaderDEFogOfWar.cfg).
+[Info   :Crusader DE Fog of War] [Fog] Tile tint hook installed on gameTile.setTileColour (chained with SHCDE-SE's detour).
+[Info   :Crusader DE Fog of War] [Units] Enemy unit hiding on (SE unit visual events).
+[Info   :Crusader DE Fog of War] Crusader DE Fog of War ready: fog method TileTint (hook on gameTile.setTileColour).
+[Info   :Crusader DE Fog of War] [Vision] Session start (new game): map 800x800, local player 1. Explored area starts empty (it is not stored in saves yet).
+[Info   :Crusader DE Tweaker] [GlobalConfig] OnStartMap (Post) fired — re-applying session-specific global settings...
+[Info   :Crusader DE Fog of War] [Vision] Session start (map load): map 800x800, local player 1. Explored area starts empty (it is not stored in saves yet).
+[Info   :Crusader DE Fog of War] [Vision] Teams (player:team, * = you or allied): 1:1* 2:2 3:3 4:4 5:5 6:6 7:7 8:8
