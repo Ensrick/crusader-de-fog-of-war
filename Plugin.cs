@@ -1,11 +1,13 @@
 // BepInEx entry point. Init order follows the SHCDE-SE rules: subscribe in Awake, touch game APIs only
-// after LibraryLoaded, and only READ session state inside the session hooks (no game-state writes at all
-// in this mod; the only change is the colour Unity draws map tiles with).
+// after LibraryLoaded, and only READ session state inside the session hooks. No game method is hooked
+// by this mod: vision comes from SE data, the fog is a plugin-owned overlay, and enemy units are hidden
+// through SE's unit visual events (docs/RESEARCH.md: "SE-only" and "overlay" tiers).
 using BepInEx;
 using BepInEx.Logging;
 using CrusaderDEFogOfWar.Config;
 using CrusaderDEFogOfWar.Diagnostics;
 using CrusaderDEFogOfWar.Rendering;
+using CrusaderDEFogOfWar.Units;
 using CrusaderDEFogOfWar.Vision;
 using R3;
 using SHCDESE.EventAPI;
@@ -21,6 +23,7 @@ namespace CrusaderDEFogOfWar
         internal static new ManualLogSource Logger;
         private static bool _initialized;
         private static bool _running;
+        private static bool _suspended; // Enabled switched off while the game runs
 
         private void Awake()
         {
@@ -28,7 +31,7 @@ namespace CrusaderDEFogOfWar
             FogSettings.Bind();
             if (!FogSettings.Enabled.Value)
             {
-                // Master switch off: no hooks, no subscriptions, no per-frame work.
+                // Master switch off at start: no subscriptions, no overlay, no per-frame work.
                 Logger.LogInfo($"{PluginInfo.PLUGIN_NAME} {PluginInfo.PLUGIN_VERSION} is disabled (Enabled = false in {FogSettings.ConfigPath}); nothing installed.");
                 return;
             }
@@ -41,35 +44,65 @@ namespace CrusaderDEFogOfWar
             if (_initialized) return;
             _initialized = true;
 
-            // Installed after SE's own detours (SE creates them during its Awake), so our tile hook chains on top.
-            FogRenderer.Install();
             VisionTracker.Install();
-            if (FogSettings.ProbeRenderRecords.Value) RenderRecordProbe.Install();
+            EnemyUnitHider.Install();
             if (FogSettings.ProbeProjectileRanges.Value) ProjectileRangeProbe.Install();
 
             MapLoaderR3EventHooks.OnStartMap.Observable
                 .Where(a => a.Phase == EventHookPhase.Post)
-                .Subscribe(_ => VisionTracker.StartSession("new game"));
+                .Subscribe(_ => StartSession("new game"));
             MapLoaderR3EventHooks.OnLoadMap.Observable
                 .Where(a => a.Phase == EventHookPhase.Post)
-                .Subscribe(_ => VisionTracker.StartSession("map load"));
+                .Subscribe(_ => StartSession("map load"));
             // A saved game is its own event (DLL_LoadSaveGame), not OnStartMap.
             MapLoaderR3EventHooks.OnLoadSave.Observable
                 .Where(a => a.Phase == EventHookPhase.Post && !a.LoadingEditorMap)
-                .Subscribe(_ => VisionTracker.StartSession("save load"));
+                .Subscribe(_ => StartSession("save load"));
             MapLoaderR3EventHooks.OnUnloadMap.Observable
                 .Where(a => a.Phase == EventHookPhase.Pre)
-                .Subscribe(_ => VisionTracker.EndSession("map unload"));
+                .Subscribe(_ => EndSession("map unload"));
 
             _running = true;
-            Logger.LogInfo($"{PluginInfo.PLUGIN_NAME} ready: fog drawing {(FogRenderer.Installed ? "on" : "OFF (hook unavailable, see above)")}.");
+            Logger.LogInfo($"{PluginInfo.PLUGIN_NAME} ready (no game hooks; SE data + overlay).");
+        }
+
+        private static void StartSession(string reason)
+        {
+            EnemyUnitHider.RestoreAll(reactivate: false);
+            FogOverlay.Clear();
+            VisionTracker.StartSession(reason);
+        }
+
+        private static void EndSession(string reason)
+        {
+            // Map unload: the game is pooling its sprites, so hidden units are only forgotten, not re-shown.
+            EnemyUnitHider.RestoreAll(reactivate: false);
+            FogOverlay.Clear();
+            VisionTracker.EndSession(reason);
         }
 
         private void Update()
         {
             if (!_running) return;
+
+            bool enabled = FogSettings.Enabled.Value;
+            if (!enabled && !_suspended)
+            {
+                _suspended = true;
+                EnemyUnitHider.SetPaused(true);
+                FogOverlay.Clear();
+                Logger.LogInfo("Enabled switched off: fog removed, hidden units shown again.");
+            }
+            else if (enabled && _suspended)
+            {
+                _suspended = false;
+                EnemyUnitHider.SetPaused(false);
+                Logger.LogInfo("Enabled switched on again: fog resumes.");
+            }
+            if (_suspended) return;
+
             VisionTracker.Tick(UnityEngine.Time.unscaledTime);
-            FogRenderer.Update();
+            FogOverlay.Update();
         }
     }
 }

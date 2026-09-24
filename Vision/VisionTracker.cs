@@ -32,7 +32,6 @@ namespace CrusaderDEFogOfWar.Vision
         private static bool _loggedError;
         private static bool _loggedTickError;
         private static bool _fallbackPolling;
-        private static bool _firstPassDone;
         private static bool _tickSubscribed;
 
         // Sim thread writes, main thread takes. Swapped whole, never mutated after publishing.
@@ -68,7 +67,6 @@ namespace CrusaderDEFogOfWar.Vision
                 Interlocked.Exchange(ref _pendingObservers, null);
                 _tickSeen = false;
                 _fallbackPolling = !_tickSubscribed;
-                _firstPassDone = false;
                 _loggedError = false;
                 _loggedTickError = false;
                 _nextSummary = 0f;
@@ -96,7 +94,7 @@ namespace CrusaderDEFogOfWar.Vision
         // Sim thread. Only reads SE data; the recompute itself runs on the main thread.
         private static void OnSimTick(int tick)
         {
-            if (Grid == null) return;
+            if (Grid == null || !FogSettings.Enabled.Value) return;
             _tickSeen = true;
             long now = _clock.ElapsedMilliseconds;
             if (now < _nextSnapshotMs) return;
@@ -142,15 +140,14 @@ namespace CrusaderDEFogOfWar.Vision
                 _changed.Clear();
                 grid.Recompute(observers, _changed);
                 _lastObserverCount = observers.Count;
-                FogRenderer.OnGridUpdated(grid, _changed, fullRefresh: !_firstPassDone);
-                _firstPassDone = true;
+                FogOverlay.OnGridUpdated(grid, _changed);
 
                 // Summary every 30 s so a normal session shows tracking is alive; every update only in debug.
                 if (FogSettings.DebugLogging.Value || now >= _nextSummary)
                 {
                     _nextSummary = now + SummaryIntervalSeconds;
                     Plugin.Logger.LogInfo($"[Vision] {_lastObserverCount} of your units see {grid.VisibleCount} tiles; explored {grid.ExploredCount}; " +
-                                          $"{_changed.Count} tiles changed this pass; driver {(_fallbackPolling ? "main-thread poll" : "OnTick")}.");
+                                          $"{_changed.Count} tiles changed this pass; {Units.EnemyUnitHider.HiddenCount} other units hidden; driver {(_fallbackPolling ? "main-thread poll" : "OnTick")}.");
                 }
             }
             catch (Exception ex)

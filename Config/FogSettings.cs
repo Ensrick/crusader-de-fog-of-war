@@ -25,7 +25,6 @@ namespace CrusaderDEFogOfWar.Config
         // Performance / diagnostics
         public static ConfigEntry<float> UpdateIntervalSeconds;
         public static ConfigEntry<bool> DebugLogging;
-        public static ConfigEntry<bool> ProbeRenderRecords;
         public static ConfigEntry<bool> ProbeProjectileRanges;
 
         public static string ConfigPath => Path.Combine(Paths.ConfigPath, PluginInfo.PLUGIN_GUID, PluginInfo.PLUGIN_GUID + ".cfg");
@@ -62,9 +61,6 @@ namespace CrusaderDEFogOfWar.Config
                     new AcceptableValueRange<float>(0.05f, 5f)));
             DebugLogging = cfg.Bind("Debug", "DebugLogging", false,
                 "Log vision statistics every update. High log volume; for diagnosing only.");
-            ProbeRenderRecords = cfg.Bind("Debug", "ProbeRenderRecords", false,
-                "Read-only probe: count the game's render-list records per type and log a summary every 60 s. " +
-                "Research aid for the unit-snapshot feature; leave off for normal play. Read at game start.");
             ProbeProjectileRanges = cfg.Bind("Debug", "ProbeProjectileRanges", false,
                 "Read-only probe: measure shooter-to-target distance per unit type from every projectile fired and log " +
                 "min / median / max every 60 s. Used to derive firing ranges for per-unit vision. Read at game start.");

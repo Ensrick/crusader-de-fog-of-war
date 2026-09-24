@@ -1,5 +1,15 @@
-0.2.0 - Fog drawn on the map: tile tint (unreleased, 2026-09-23):
+0.3.0 - SE-only fog: overlay + enemy unit hiding, no game hooks (unreleased, 2026-09-23):
 
+       - Replaces the 0.2.0 tile-colour detour: this build hooks NO game method. Vision comes from SHCDE-SE data, the fog is drawn by the mod's own overlay, enemy units are hidden through SE's unit visual events.
+       - Fog overlay: one layer per screen row, sorted just above that row's ground, buildings and units and below every row in front. Never seen = black, seen before = darkened by ExploredDarkness, in vision = clear. Rows are redrawn when fog changes, all rows on map rotation, plus a slow rolling redraw for terrain height and new building art.
+       - Units you do not own are hidden while they stand outside your vision (with their weapon, HP bar and flag sprites) and cannot be hovered, selected or targeted there (SE SetSelectable). They reappear as soon as they are in vision again; everything is restored at map unload or when Enabled is switched off.
+       - Removed the 0.2.0 render-record probe (it hooked a game method). ProbeProjectileRanges stays (read-only SE event, off by default).
+       - Known overlay artifacts: at the fog edge a fogged tall building or cliff can darken a strip of the visible row behind it (the cover is a rectangle, not the sprite outline); the hovered-tile highlight and effects/animals/projectiles in fog are not covered individually.
+       - NOT YET: last-seen snapshots (ghosts), minimap fog, per-unit firing-range vision, building vision, allied shared vision.
+
+0.2.0 - Fog drawn on the map: tile tint (unreleased, superseded by 0.3.0, 2026-09-23):
+
+       - (Superseded: the user chose SE-only over game hooks.) Tinted tiles through a detour on gameTile.setTileColour chained with SHCDE-SE's.
        - Map tiles are tinted by fog state: never seen = black, seen before = darkened by ExploredDarkness, in vision = normal. Only tiles whose state changed are redrawn (one full redraw when a game starts).
        - Hook on the game's tile colour method (gameTile.setTileColour), chained with SHCDE-SE's own detour on the same method (same MonoMod library). SE's heat-map visualizers are shown untouched while active.
        - Vision updates are now driven by SE's game tick (unit positions snapshotted on the sim tick, grid rebuilt on the main thread); falls back to polling if the tick does not fire.

@@ -26,12 +26,8 @@
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(GameDir)\Stronghold Crusader Definitive Edition_Data\Managed\UnityEngine.CoreModule.dll</HintPath><Private>False</Private></Reference>
     <Reference Include="UnityEngine.GridModule"><HintPath>$(GameDir)\Stronghold Crusader Definitive Edition_Data\Managed\UnityEngine.GridModule.dll</HintPath><Private>False</Private></Reference>
     <Reference Include="UnityEngine.TilemapModule"><HintPath>$(GameDir)\Stronghold Crusader Definitive Edition_Data\Managed\UnityEngine.TilemapModule.dll</HintPath><Private>False</Private></Reference>
-    <!-- Game code (gameTile, GameMap, TilemapManager) for the tile-tint detour and the render probe. Referenced, never shipped. -->
+    <!-- Game code (GameMap, GameMapTile, TilemapManager, Chimp): READ only, to place the fog overlay. No game method is hooked. Referenced, never shipped. -->
     <Reference Include="Assembly-CSharp"><HintPath>$(GameDir)\Stronghold Crusader Definitive Edition_Data\Managed\Assembly-CSharp.dll</HintPath><Private>False</Private></Reference>
-    <!-- MonoMod from BepInEx core: the SAME detour library SHCDE-SE's ManagedDetour uses (MonoMod Hook), so our hook on
-         gameTile.setTileColour chains with SE's instead of replacing it. -->
-    <Reference Include="MonoMod.RuntimeDetour"><HintPath>$(GameDir)\BepInEx\core\MonoMod.RuntimeDetour.dll</HintPath><Private>False</Private></Reference>
-    <Reference Include="MonoMod.Utils"><HintPath>$(GameDir)\BepInEx\core\MonoMod.Utils.dll</HintPath><Private>False</Private></Reference>
   </ItemGroup>
   <ItemGroup>
     <!-- _decompiled\ = research-only game code (gitignored); never compiled or shipped. -->
