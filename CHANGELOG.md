@@ -1,5 +1,15 @@
-0.3.0 - SE-only fog: overlay + enemy unit hiding, no game hooks (unreleased, 2026-09-23):
+0.4.0 - Tile tint + enemy units hidden outside vision (unreleased, 2026-09-23):
 
+       - Fog on the ground is the 0.2.0 tile tint again (gameTile.setTileColour detour chained with SHCDE-SE's; exact, no overlay artifacts). The 0.3.0 row overlay is removed.
+       - Units you do not own are hidden while they stand outside your vision, together with their weapon, HP bar and flag sprites, and cannot be hovered, selected or targeted there (SE OnUnitUnityVisualInterpolate + SetSelectable). Your own units are never hidden. They reappear as soon as they are in vision; everything is restored at map unload, on an error, and when Enabled is switched off.
+       - Enabled switched off while the game runs: fog tint removed on the next frame (full redraw), hidden units shown again; switched on again: fog resumes. Enabled = false at game start still installs nothing.
+       - Probes unchanged from 0.2.0 ([Debug] ProbeRenderRecords, ProbeProjectileRanges; both off by default, read-only).
+       - Known: allied units and neutral animals are hidden like enemies outside your vision, and allies give you no vision yet. Projectiles, fire, building animations and animals' effects in fog are drawn normally over the black/grey ground.
+       - NOT YET: last-seen snapshots (ghosts / frozen buildings), minimap fog, per-unit firing-range vision, building vision.
+
+0.3.0 - SE-only fog: overlay + enemy unit hiding (unreleased, superseded by 0.4.0, 2026-09-23):
+
+       - (Superseded: the tile tint detour was kept after all; only the unit hiding carried over.)
        - Replaces the 0.2.0 tile-colour detour: this build hooks NO game method. Vision comes from SHCDE-SE data, the fog is drawn by the mod's own overlay, enemy units are hidden through SE's unit visual events.
        - Fog overlay: one layer per screen row, sorted just above that row's ground, buildings and units and below every row in front. Never seen = black, seen before = darkened by ExploredDarkness, in vision = clear. Rows are redrawn when fog changes, all rows on map rotation, plus a slow rolling redraw for terrain height and new building art.
        - Units you do not own are hidden while they stand outside your vision (with their weapon, HP bar and flag sprites) and cannot be hovered, selected or targeted there (SE SetSelectable). They reappear as soon as they are in vision again; everything is restored at map unload or when Enabled is switched off.

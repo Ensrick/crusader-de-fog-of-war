@@ -1,7 +1,7 @@
 // BepInEx entry point. Init order follows the SHCDE-SE rules: subscribe in Awake, touch game APIs only
-// after LibraryLoaded, and only READ session state inside the session hooks. No game method is hooked
-// by this mod: vision comes from SE data, the fog is a plugin-owned overlay, and enemy units are hidden
-// through SE's unit visual events (docs/RESEARCH.md: "SE-only" and "overlay" tiers).
+// after LibraryLoaded, and only READ session state inside the session hooks. No game-state writes: the
+// fog is a tile colour tint (one detour on gameTile.setTileColour, chained with SE's) and enemy units are
+// hidden through SE's unit visual events + SetSelectable (local input only).
 using BepInEx;
 using BepInEx.Logging;
 using CrusaderDEFogOfWar.Config;
@@ -44,8 +44,11 @@ namespace CrusaderDEFogOfWar
             if (_initialized) return;
             _initialized = true;
 
+            // Installed after SE's own detours (SE creates them during its Awake), so our tile hook chains on top.
+            FogRenderer.Install();
             VisionTracker.Install();
             EnemyUnitHider.Install();
+            if (FogSettings.ProbeRenderRecords.Value) RenderRecordProbe.Install();
             if (FogSettings.ProbeProjectileRanges.Value) ProjectileRangeProbe.Install();
 
             MapLoaderR3EventHooks.OnStartMap.Observable
@@ -63,13 +66,12 @@ namespace CrusaderDEFogOfWar
                 .Subscribe(_ => EndSession("map unload"));
 
             _running = true;
-            Logger.LogInfo($"{PluginInfo.PLUGIN_NAME} ready (no game hooks; SE data + overlay).");
+            Logger.LogInfo($"{PluginInfo.PLUGIN_NAME} ready: fog drawing {(FogRenderer.Installed ? "on" : "OFF (hook unavailable, see above)")}.");
         }
 
         private static void StartSession(string reason)
         {
             EnemyUnitHider.RestoreAll(reactivate: false);
-            FogOverlay.Clear();
             VisionTracker.StartSession(reason);
         }
 
@@ -77,7 +79,6 @@ namespace CrusaderDEFogOfWar
         {
             // Map unload: the game is pooling its sprites, so hidden units are only forgotten, not re-shown.
             EnemyUnitHider.RestoreAll(reactivate: false);
-            FogOverlay.Clear();
             VisionTracker.EndSession(reason);
         }
 
@@ -90,19 +91,20 @@ namespace CrusaderDEFogOfWar
             {
                 _suspended = true;
                 EnemyUnitHider.SetPaused(true);
-                FogOverlay.Clear();
+                FogRenderer.RequestFullRedraw();
                 Logger.LogInfo("Enabled switched off: fog removed, hidden units shown again.");
             }
             else if (enabled && _suspended)
             {
                 _suspended = false;
                 EnemyUnitHider.SetPaused(false);
+                FogRenderer.RequestFullRedraw();
                 Logger.LogInfo("Enabled switched on again: fog resumes.");
             }
+            FogRenderer.Update();
             if (_suspended) return;
 
             VisionTracker.Tick(UnityEngine.Time.unscaledTime);
-            FogOverlay.Update();
         }
     }
 }

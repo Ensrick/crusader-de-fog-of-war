@@ -32,6 +32,7 @@ namespace CrusaderDEFogOfWar.Vision
         private static bool _loggedError;
         private static bool _loggedTickError;
         private static bool _fallbackPolling;
+        private static bool _firstPassDone;
         private static bool _tickSubscribed;
 
         // Sim thread writes, main thread takes. Swapped whole, never mutated after publishing.
@@ -67,6 +68,7 @@ namespace CrusaderDEFogOfWar.Vision
                 Interlocked.Exchange(ref _pendingObservers, null);
                 _tickSeen = false;
                 _fallbackPolling = !_tickSubscribed;
+                _firstPassDone = false;
                 _loggedError = false;
                 _loggedTickError = false;
                 _nextSummary = 0f;
@@ -140,14 +142,15 @@ namespace CrusaderDEFogOfWar.Vision
                 _changed.Clear();
                 grid.Recompute(observers, _changed);
                 _lastObserverCount = observers.Count;
-                FogOverlay.OnGridUpdated(grid, _changed);
+                FogRenderer.OnGridUpdated(grid, _changed, fullRefresh: !_firstPassDone);
+                _firstPassDone = true;
 
                 // Summary every 30 s so a normal session shows tracking is alive; every update only in debug.
                 if (FogSettings.DebugLogging.Value || now >= _nextSummary)
                 {
                     _nextSummary = now + SummaryIntervalSeconds;
                     Plugin.Logger.LogInfo($"[Vision] {_lastObserverCount} of your units see {grid.VisibleCount} tiles; explored {grid.ExploredCount}; " +
-                                          $"{_changed.Count} tiles changed this pass; {Units.EnemyUnitHider.HiddenCount} other units hidden; driver {(_fallbackPolling ? "main-thread poll" : "OnTick")}.");
+                                          $"{_changed.Count} tiles changed this pass; {Units.EnemyUnitHider.HiddenCount} enemy units hidden; driver {(_fallbackPolling ? "main-thread poll" : "OnTick")}.");
                 }
             }
             catch (Exception ex)

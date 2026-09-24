@@ -3,7 +3,7 @@
   "Author": "ensrick",
   "Name": "Crusader DE Fog of War",
   "Description": "Player-side fog of war for Stronghold Crusader Definitive Edition: unexplored black, explored greyed with last-seen enemies, live vision around your units. AI unaffected.",
-  "Version": "0.3.0",
+  "Version": "0.4.0",
   "SupportedGameVersions": [
     "2.8.0.2",
     "2.8.2"
