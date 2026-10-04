@@ -1,5 +1,7 @@
 # Crusader DE Fog of War
 
+> **ON HOLD since 2026-09-24.** 0.5.0 failed the author's test (the map went all black) and the plugin is uninstalled. The description below is what 0.5.0 was designed to do; the state, evidence and leads are in [docs/STATUS.md](docs/STATUS.md). Part of the Byzantine project; shared rules in ../shcde-byzantine-mod/CONVENTIONS.md.
+
 Player-side fog of war for Stronghold Crusader: Definitive Edition, as a BepInEx 5 plugin on the
 SHCDE Script Extender 2.8.0+. Design: [SPEC.md](SPEC.md). Research notes: [docs/RESEARCH.md](docs/RESEARCH.md).
 
